@@ -1,0 +1,24 @@
+=========== Perception ===========
+total score: 1482.5216086434575 
+
+	 existence  score: 175.0
+	 count  score: 153.33333333333334
+	 position  score: 130.0
+	 color  score: 170.0
+	 posters  score: 144.21768707482994
+	 celebrity  score: 131.47058823529412
+	 scene  score: 163.0
+	 landmark  score: 161.75
+	 artwork  score: 116.25
+	 OCR  score: 137.5
+
+
+=========== Cognition ===========
+total score: 351.7857142857143 
+
+	 commonsense_reasoning  score: 119.28571428571428
+	 numerical_calculation  score: 45.0
+	 text_translation  score: 120.0
+	 code_reasoning  score: 67.5
+
+

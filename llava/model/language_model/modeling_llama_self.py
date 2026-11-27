@@ -394,6 +394,7 @@ class PrunedLLM(LlamaModel):
 
 
         pruned_config = self.config.pruned_config
+        K = None  # A full-model baseline has no pruning layer.
         
         if pruned_config is not None:
             K = pruned_config['K']  # pruned layer
@@ -443,7 +444,11 @@ class PrunedLLM(LlamaModel):
                             prune_num = retained_image_token_length - save_num
                             prune_stg = str(os.environ['PRUNE_STG'])
 
-                            if layer_idx < 20 : 
+                            # Reproduction sweep: compare DART and random at the same
+                            # layer. Without this opt-in flag, preserve upstream's
+                            # shallow-DART / deep-random hybrid behavior.
+                            sweep_method = os.environ.get('REPRO_SWEEP_METHOD')
+                            if sweep_method == 'DART' or (sweep_method is None and layer_idx < 20):
                                 method_LLM = str(os.environ['METHOD_LLM'])
                                 if method_LLM == 'DART':
                                     # DART
@@ -486,40 +491,42 @@ class PrunedLLM(LlamaModel):
                             position_ids = new_position_ids.unsqueeze(0)
 
 
-                        else: 
-                            # update position_ids in decoding stage when inference
-                            stage = K.index(layer_idx) # determine current stage
-                            save_num = save_num_list[stage]
-                            if 0 in K:
-                                image_token = save_num_list[0]
-                                if stage == 1:
-                                    cur_visual_length = [image_token]
-                                    next_visual_length = [save_num]
-                                else:
-                                    cur_visual_length = next_visual_length
-                                    next_visual_length = [save_num]
-
-                            else:
-                                image_token = 576
-                                if stage == 0:
-                                    cur_visual_length = [image_token]
-                                    next_visual_length = [save_num]
-                                else:
-                                    cur_visual_length = next_visual_length
-                                    next_visual_length = [save_num]
-                            
-                            new_position_ids = []
-                            for idx, cur_position_ids in enumerate(position_ids):
-                                cur_position_ids = cur_position_ids - (cur_visual_length[idx] - next_visual_length[idx])
-                                new_position_ids.append(cur_position_ids)
-                            position_ids = new_position_ids
+                        else:
+                            # DART can retain a few tokens more or fewer than its
+                            # requested budget. Use this layer's actual cache length
+                            # for the compacted decode position instead of save_num.
+                            cached_length = past_key_values.get_usable_length(seq_length, layer_idx)
+                            position_ids = torch.full_like(position_ids, cached_length)
 
 
                 elif isinstance(K, int): # Calculate token information or pruning based on calculated information at the pruned layer
                     if decoder_layer.self_attn.layer_idx == K and seq_length > 1:
                         device = hidden_states.device
 
-                        if 'SIZE' in os.environ:
+                        if os.environ.get('REPRO_LEGACY_DART') == '1':
+                            # The public Information-Horizon repository reuses the
+                            # integer-layer branch for information measurement.
+                            # Restore the original DART branch when explicitly
+                            # requested so its keep indices and RoPE positions
+                            # match the upstream DART implementation.
+                            last_layer_state = self.norm(layer_outputs[0])
+                            any_states = layer_outputs[-2]
+                            retained_image_tokens_index = self.get_retained_image_token(
+                                self.config,
+                                last_layer_state,
+                                any_states,
+                                save_num,
+                            )
+                            keep_indexs = torch.cat((
+                                torch.arange(image_token_start_index, device=device),
+                                retained_image_tokens_index,
+                                torch.arange(
+                                    image_token_start_index + image_token_length,
+                                    seq_length,
+                                    device=device,
+                                ),
+                            ))
+                        elif 'SIZE' in os.environ:
                             # Calculate the information of each visual token
                             # Only save the target token
                             if 'X' in os.environ:
